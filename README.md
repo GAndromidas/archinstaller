@@ -117,7 +117,8 @@ partitioning and leaves its source files under `/opt/archinstaller` in the new
 system. The target disk must still be unmounted and cannot be the ISO boot
 disk. It does not copy system data, Wi-Fi credentials, or existing accounts.
 Review the installer's final summary and exact disk confirmation before
-continuing.
+continuing. The installer repeats the path prompt if the typed value does not
+match exactly; cancelling before a match leaves the disk untouched.
 
 ---
 

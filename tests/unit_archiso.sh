@@ -188,6 +188,15 @@ assert_true "interactive installer renders arrow-key choices with Gum" \
 assert_true "disk selection is presented in the Gum menu" \
   grep -Fq 'Select the disk to erase (mounted disks and the ISO are excluded)' \
     "$ROOT_DIR/archiso-install.sh"
+assert_true "disk confirmation shows the exact required path in the prompt" \
+  grep -Fq 'Type $TARGET_DISK exactly to confirm erasing it: ' \
+    "$ROOT_DIR/archiso-install.sh"
+assert_false "disk confirmation does not show the target path as a prefilled placeholder" \
+  grep -Fq 'For safety, type the selected disk path: " "$TARGET_DISK"' \
+    "$ROOT_DIR/archiso-install.sh"
+assert_true "disk confirmation re-prompts until the exact path matches" \
+  grep -Fq 'Disk confirmation did not match. Type $TARGET_DISK exactly, or press Esc/Ctrl+C to cancel.' \
+    "$ROOT_DIR/archiso-install.sh"
 assert_true "full desktop enables Plasma Login Manager" \
   grep -Fq 'enable plasmalogin.service' "$ROOT_DIR/archiso-install.sh"
 assert_true "desktop profiles enable Plasma Login Manager auto-login" \

@@ -465,8 +465,12 @@ ui_choose() {
 }
 
 ui_input() {
-  local prompt="$1" placeholder="$2" value
-  if ! value="$(gum input --prompt "$prompt" --placeholder "$placeholder")"; then
+  local prompt="$1" placeholder="${2:-}" value
+  local -a gum_args=(input --prompt "$prompt")
+  if [[ -n "$placeholder" ]]; then
+    gum_args+=(--placeholder "$placeholder")
+  fi
+  if ! value="$(gum "${gum_args[@]}")"; then
     die "Setup cancelled. No target disk has been changed."
   fi
   printf '%s\n' "$value"
@@ -665,9 +669,15 @@ selection="$(ui_choose "The selected disk and all its data will be erased" \
   "Erase $TARGET_DISK and install Arch Linux")"
 [[ "$selection" == "Erase $TARGET_DISK and install Arch Linux" ]] ||
   die "Installation cancelled. The target disk was not changed."
-confirmation="$(ui_input "For safety, type the selected disk path: " "$TARGET_DISK")"
-[[ "$confirmation" == "$TARGET_DISK" ]] ||
-  die "Disk confirmation did not match. The target disk was not changed."
+while true; do
+  confirmation="$(ui_input "Type $TARGET_DISK exactly to confirm erasing it: ")"
+  [[ "$confirmation" == "$TARGET_DISK" ]] && break
+  if [[ -z "$confirmation" ]]; then
+    gum style --foreground 196 "No disk path entered. Type $TARGET_DISK exactly, or press Esc/Ctrl+C to cancel."
+  else
+    gum style --foreground 196 "Disk confirmation did not match. Type $TARGET_DISK exactly, or press Esc/Ctrl+C to cancel."
+  fi
+done
 
 if [[ "$(lsblk -dnro ROTA "$TARGET_DISK" 2>/dev/null || true)" == 0 ]]; then
   TARGET_IS_SSD=true

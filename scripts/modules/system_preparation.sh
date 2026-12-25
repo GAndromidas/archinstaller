@@ -43,32 +43,50 @@ configure_pacman() {
   step "Configuring pacman"
 
   # Ensure mirrorlist exists before any pacman operation
-  generate_default_mirrorlist
+  generate_default_mirrorlist || return 1
 
   if grep -q "^#Color" /etc/pacman.conf; then
-    sudo -n sed -i 's/^#Color/Color/' /etc/pacman.conf
+    if ! sudo -n sed -i 's/^#Color/Color/' /etc/pacman.conf; then
+      log_error "Failed to enable Color in /etc/pacman.conf"
+      return 1
+    fi
     log_success "Uncommented Color setting"
   fi
 
   if grep -q "^#VerbosePkgLists" /etc/pacman.conf; then
-    sudo -n sed -i 's/^#VerbosePkgLists/VerbosePkgLists/' /etc/pacman.conf
+    if ! sudo -n sed -i 's/^#VerbosePkgLists/VerbosePkgLists/' /etc/pacman.conf; then
+      log_error "Failed to enable VerbosePkgLists in /etc/pacman.conf"
+      return 1
+    fi
     log_success "Uncommented VerbosePkgLists setting"
   fi
 
   if grep -q "^ILoveCandy" /etc/pacman.conf; then
     log_info "ILoveCandy already enabled — skipping"
   elif grep -q "^#ILoveCandy" /etc/pacman.conf; then
-    sudo -n sed -i 's/^#ILoveCandy/ILoveCandy/' /etc/pacman.conf
+    if ! sudo -n sed -i 's/^#ILoveCandy/ILoveCandy/' /etc/pacman.conf; then
+      log_error "Failed to enable ILoveCandy in /etc/pacman.conf"
+      return 1
+    fi
     log_success "Uncommented ILoveCandy setting"
   elif grep -q "^Color" /etc/pacman.conf; then
-    sudo -n sed -i '/^Color/a ILoveCandy' /etc/pacman.conf
+    if ! sudo -n sed -i '/^Color/a ILoveCandy' /etc/pacman.conf; then
+      log_error "Failed to add ILoveCandy after Color in /etc/pacman.conf"
+      return 1
+    fi
     log_success "Added ILoveCandy setting"
   else
-    sudo -n sed -i "/^\[options\]/a ILoveCandy" /etc/pacman.conf
+    if ! sudo -n sed -i "/^\[options\]/a ILoveCandy" /etc/pacman.conf; then
+      log_error "Failed to add ILoveCandy under [options] in /etc/pacman.conf"
+      return 1
+    fi
     log_success "Added ILoveCandy setting"
   fi
 
-  enable_multilib_repo
+  if ! enable_multilib_repo; then
+    echo ""
+    return 1
+  fi
 
   echo ""
 }
@@ -117,8 +135,6 @@ install_all_packages() {
     return 0
   fi
 
-  local total=${#all_packages[@]}
-  local current=0
   local failed_packages=()
 
   for pkg in "${all_packages[@]}"; do
@@ -141,6 +157,7 @@ install_all_packages() {
 
   if [ ${#failed_packages[@]} -gt 0 ]; then
     echo -e "${THEME_WARN}Failed packages: ${failed_packages[*]}${RESET}"
+    FAILED_PACKAGES+=("${failed_packages[@]}")
     log_warning "Some packages failed to install. Continuing with installation..."
     # Return non-zero to indicate partial failure
     return 1
@@ -191,9 +208,12 @@ install_cpu_microcode() {
         INSTALLED_PACKAGES+=("$pkg")
       else
         log_error "Failed to install $pkg"
+        FAILED_PACKAGES+=("$pkg")
+        return 1
       fi
     fi
   fi
+  return 0
 }
 
 install_kernel_headers_for_all() {
@@ -208,8 +228,6 @@ install_kernel_headers_for_all() {
 
   echo -e "${THEME_TEXT}Detected kernels: ${kernel_types[*]}${RESET}"
 
-  local total=${#kernel_types[@]}
-  local current=0
   local header_packages=()
 
   for kernel in "${kernel_types[@]}"; do
@@ -226,6 +244,7 @@ install_kernel_headers_for_all() {
 
   ui_warn "! Batch installation failed. Falling back to individual installation..."
 
+  local failed_packages=()
   for kernel in "${kernel_types[@]}"; do
     local headers_package="${kernel}-headers"
 
@@ -237,11 +256,19 @@ install_kernel_headers_for_all() {
         INSTALLED_PACKAGES+=("$headers_package")
       else
         log_error "Failed to install $headers_package"
+        failed_packages+=("$headers_package")
       fi
     fi
   done
 
+  if [ ${#failed_packages[@]} -gt 0 ]; then
+    FAILED_PACKAGES+=("${failed_packages[@]}")
+    log_warning "Failed to install kernel headers: ${failed_packages[*]}"
+    return 1
+  fi
+
   echo -e "\\n${THEME_SUCCESS}Kernel headers installation completed${RESET}\\n"
+  return 0
 }
 
 # Fixed locale set: en_US (system default, already configured by archinstall
@@ -260,7 +287,10 @@ generate_locales() {
   local locale
   for locale in "en_US.UTF-8" "el_GR.UTF-8"; do
     if grep -q "^#${locale} UTF-8" /etc/locale.gen; then
-      sudo -n sed -i "s/^#${locale} UTF-8/${locale} UTF-8/" /etc/locale.gen
+      if ! sudo -n sed -i "s/^#${locale} UTF-8/${locale} UTF-8/" /etc/locale.gen; then
+        log_error "Failed to enable locale: $locale"
+        return 1
+      fi
       log_success "Enabled locale: $locale"
       changed=true
     elif grep -q "^${locale} UTF-8" /etc/locale.gen; then
@@ -271,10 +301,13 @@ generate_locales() {
   done
 
   if [[ "$changed" == true ]]; then
-    run_step "Regenerating locales" sudo -n locale-gen
+    if ! run_step "Regenerating locales" sudo -n locale-gen; then
+      return 1
+    fi
   else
     log_info "Locales already configured — skipping locale-gen (no changes)"
   fi
+  return 0
 }
 
 # Execute system preparation in dependency order:
@@ -286,38 +319,54 @@ generate_locales() {
 # 5. Full system update via update_system (single -Syu, no extra -Syy)
 # 6. Install packages (benefits from fast mirrors + parallel downloads)
 # 7. Remaining setup tasks
-check_prerequisites
-configure_pacman
-# Install the mirror ranking tool (rate-mirrors) so ranking below works. It is
-# also part of HELPER_UTILS, so this just ensures it exists before ranking.
-if [ "${DRY_RUN:-false}" != true ]; then
-  run_step "Installing mirror ranking tool" sudo -n pacman -S --noconfirm --needed rate-mirrors
-fi
-update_system_mirrors
-# Pre-upgrade snapshot: on btrfs+snapper, checkpoint before the full -Syu
-# so a bad upgrade is one rollback away. Best-effort, never fatal.
-if command -v snapper &>/dev/null && findmnt -n -o FSTYPE / 2>/dev/null | grep -q btrfs; then
-  if sudo -n snapper -c root create --description "pre-archinstaller-system-update" >>"$INSTALL_LOG" 2>&1; then
-    log_success "Pre-update snapper snapshot created"
-  else
-    log_debug "Pre-update snapper snapshot skipped (no config or btrfs layout)"
-  fi
-fi
-# update_system_mirrors already ran `pacman -Syy` after ranking, and
-# update_system runs `pacman -Syu` (which syncs again) — no extra -Syy needed.
-update_system
-install_all_packages
-set_sudo_pwfeedback
-install_cpu_microcode
-install_kernel_headers_for_all
+main() {
+  local failed=0
 
-# Add Flathub remote once upfront (used by programs.sh and gaming_mode.sh later)
-if command -v flatpak >/dev/null 2>&1; then
-  if ! sudo -n flatpak remote-list --system 2>/dev/null | grep -q flathub; then
-    step "Adding Flathub remote"
-    sudo -n flatpak remote-add --if-not-exists --system flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-    log_success "Flathub remote added"
+  check_prerequisites || return 1
+  configure_pacman || failed=1
+  # Install the mirror ranking tool (rate-mirrors) so ranking below works. It is
+  # also part of HELPER_UTILS, so this just ensures it exists before ranking.
+  if [ "${DRY_RUN:-false}" != true ]; then
+    run_step "Installing mirror ranking tool" sudo -n pacman -S --noconfirm --needed rate-mirrors || failed=1
   fi
-fi
+  update_system_mirrors || failed=1
+  # Pre-upgrade snapshot: on btrfs+snapper, checkpoint before the full -Syu
+  # so a bad upgrade is one rollback away. Best-effort, never fatal.
+  if command -v snapper &>/dev/null && findmnt -n -o FSTYPE / 2>/dev/null | grep -q btrfs; then
+    if sudo -n snapper -c root create --description "pre-archinstaller-system-update" >>"$INSTALL_LOG" 2>&1; then
+      log_success "Pre-update snapper snapshot created"
+    else
+      log_debug "Pre-update snapper snapshot skipped (no config or btrfs layout)"
+    fi
+  fi
+  # update_system_mirrors already ran `pacman -Syy` after ranking, and
+  # update_system runs `pacman -Syu` (which syncs again) — no extra -Syy needed.
+  update_system || failed=1
+  install_all_packages || failed=1
+  set_sudo_pwfeedback || failed=1
+  install_cpu_microcode || failed=1
+  install_kernel_headers_for_all || failed=1
 
-generate_locales
+  # Add Flathub remote once upfront (used by programs.sh and gaming_mode.sh later)
+  if command -v flatpak >/dev/null 2>&1; then
+    if ! sudo -n flatpak remote-list --system 2>/dev/null | grep -q flathub; then
+      step "Adding Flathub remote"
+      if sudo -n flatpak remote-add --if-not-exists --system flathub https://dl.flathub.org/repo/flathub.flatpakrepo >>"$INSTALL_LOG" 2>&1; then
+        log_success "Flathub remote added"
+      else
+        log_error "Failed to add Flathub remote"
+        failed=1
+      fi
+    fi
+  fi
+
+  generate_locales || failed=1
+
+  if [[ "$failed" -ne 0 ]]; then
+    log_error "System preparation completed with failures"
+    return 1
+  fi
+  return 0
+}
+
+main "$@"

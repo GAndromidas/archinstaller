@@ -34,7 +34,7 @@ detect_firewall_action() {
   elif command -v ufw >/dev/null 2>&1 && { sudo -n ufw status 2>/dev/null | grep -q "Status: active"; }; then
     echo "ufw"
   else
-    echo "systemd"
+    echo "none"
   fi
 }
 
@@ -112,18 +112,26 @@ _f2b_set_options() {
 # Configure fail2ban jail.local based on detected firewall
 configure_fail2ban() {
   local jail_local="/etc/fail2ban/jail.local"
-  local firewall
+  local firewall action_label
   firewall=$(detect_firewall_action)
+  if [ "$firewall" = "none" ]; then
+    action_label="default iptables/nftables"
+    ui_info "No active UFW/firewalld detected — configuring fail2ban with its default ban action..."
+  else
+    action_label="$firewall"
+    ui_info "Configuring fail2ban for $firewall firewall..."
+  fi
 
   if [ -f "$jail_local" ]; then
     log_info "jail.local already exists, updating backend and SSH jail..."
   fi
 
-  ui_info "Configuring fail2ban for $firewall firewall..."
-
   # Create jail.local from jail.conf as base
   if [ ! -f "$jail_local" ]; then
-    sudo -n cp /etc/fail2ban/jail.conf "$jail_local"
+    if ! sudo -n cp /etc/fail2ban/jail.conf "$jail_local"; then
+      log_error "Failed to create $jail_local from /etc/fail2ban/jail.conf"
+      return 1
+    fi
   fi
 
   # The 'backend' setting is the LOG-PARSING backend (valid values: auto,
@@ -136,7 +144,10 @@ configure_fail2ban() {
   # here in one pass for the whole file. The unscoped substitution also
   # touches other (disabled, irrelevant) jails' own backend= lines, but
   # since those jails stay disabled that has no functional effect.
-  sudo -n sed -i "s/^backend = .*/backend = systemd/" "$jail_local"
+  if ! sudo -n sed -i "s/^backend = .*/backend = systemd/" "$jail_local"; then
+    log_error "Failed to set fail2ban log backend to systemd"
+    return 1
+  fi
 
   # Configure SSH jail. With backend=systemd, fail2ban matches SSH events
   # via the sshd filter's built-in journalmatch (_SYSTEMD_UNIT=sshd.service
@@ -150,29 +161,45 @@ configure_fail2ban() {
   # lines to substitute within [sshd]. A substitution-only approach
   # silently does nothing for any of those, which is exactly why `enabled`
   # was never actually being set to true across three real installs.
-  _f2b_set_options "$jail_local" sshd \
+  if ! _f2b_set_options "$jail_local" sshd \
     "enabled=true" "port=ssh" "filter=sshd" \
-    "maxretry=3" "bantime=1h" "findtime=10m"
+    "maxretry=3" "bantime=1h" "findtime=10m"; then
+    log_error "Failed to configure fail2ban sshd jail"
+    return 1
+  fi
 
   # Select the ban action to match the active firewall.
   # - firewalld: use firewallcmd-rich-rules
   # - ufw: use ufw action
-  # - default: use the default iptables/nftables action from jail.conf
+  # - none: keep the default iptables/nftables action from jail.conf
   if [ "$firewall" = "firewalld" ]; then
-    _f2b_set_options "$jail_local" sshd \
-      "action=firewallcmd-rich-rules[actiontype=<multiport>]" "blocktype=drop"
+    if ! _f2b_set_options "$jail_local" sshd \
+      "action=firewallcmd-rich-rules[actiontype=<multiport>]" "blocktype=drop"; then
+      log_error "Failed to configure fail2ban action for firewalld"
+      return 1
+    fi
   elif [ "$firewall" = "ufw" ]; then
-    _f2b_set_options "$jail_local" sshd "action=ufw"
+    if ! _f2b_set_options "$jail_local" sshd "action=ufw"; then
+      log_error "Failed to configure fail2ban action for ufw"
+      return 1
+    fi
   fi
 
   # Set default ban parameters globally if not already set
-  sudo -n sed -i 's/^bantime  = .*/bantime  = 1h/' "$jail_local"
-  sudo -n sed -i 's/^findtime  = .*/findtime  = 10m/' "$jail_local"
-  sudo -n sed -i 's/^maxretry = .*/maxretry = 3/' "$jail_local"
+  if ! sudo -n sed -i \
+    -e 's/^bantime  = .*/bantime  = 1h/' \
+    -e 's/^findtime  = .*/findtime  = 10m/' \
+    -e 's/^maxretry = .*/maxretry = 3/' "$jail_local"; then
+    log_error "Failed to set fail2ban default ban parameters"
+    return 1
+  fi
 
-  configure_recidive_jail "$jail_local" "$firewall"
+  if ! configure_recidive_jail "$jail_local" "$firewall"; then
+    return 1
+  fi
 
-  log_success "fail2ban jail.local configured (backend: systemd, action: $firewall)"
+  log_success "fail2ban jail.local configured (backend: systemd, action: $action_label)"
+  return 0
 }
 
 # Repeat-offender jail: an IP banned 5+ times in a day gets a 1-week ban
@@ -188,16 +215,26 @@ configure_recidive_jail() {
   # this needs _f2b_set_options too, not a substitution that silently does
   # nothing when there's no existing line to match.
   _f2b_set_options "$jail_local" recidive \
-    "enabled=true" "bantime=1w" "findtime=1d" "maxretry=5"
+    "enabled=true" "bantime=1w" "findtime=1d" "maxretry=5" || {
+    log_error "Failed to configure fail2ban recidive jail"
+    return 1
+  }
 
   if [ "$firewall" = "firewalld" ]; then
     _f2b_set_options "$jail_local" recidive \
-      "action=firewallcmd-rich-rules[actiontype=<multiport>]" "blocktype=drop"
+      "action=firewallcmd-rich-rules[actiontype=<multiport>]" "blocktype=drop" || {
+      log_error "Failed to configure recidive action for firewalld"
+      return 1
+    }
   elif [ "$firewall" = "ufw" ]; then
-    _f2b_set_options "$jail_local" recidive "action=ufw"
+    _f2b_set_options "$jail_local" recidive "action=ufw" || {
+      log_error "Failed to configure recidive action for ufw"
+      return 1
+    }
   fi
 
   log_success "fail2ban recidive jail configured (repeat offenders: 1w ban)"
+  return 0
 }
 
 # Enable and start fail2ban service
@@ -246,9 +283,9 @@ status_fail2ban() {
     log_info "Active jails: $jails"
     return 0
   else
-    log_warning "fail2ban is running but sshd jail may not be active"
+    log_error "fail2ban is running but sshd jail is not active"
     log_info "Active jails: ${jails:-none}"
-    return 0
+    return 1
   fi
 }
 
@@ -258,12 +295,18 @@ main() {
 
   local firewall
   firewall=$(detect_firewall_action)
-  ui_info "Detected firewall: $firewall"
+  if [ "$firewall" = "none" ]; then
+    ui_info "Detected firewall: none active (using fail2ban default ban action)"
+  else
+    ui_info "Detected firewall: $firewall"
+  fi
 
-  run_step "Installing fail2ban" install_fail2ban
-  run_step "Configuring fail2ban (jail.local)" configure_fail2ban
-  run_step "Enabling and starting fail2ban" enable_and_start_fail2ban
-  run_step "Checking fail2ban status" status_fail2ban
+  local failed=0
+  run_step "Installing fail2ban" install_fail2ban || failed=1
+  run_step "Configuring fail2ban (jail.local)" configure_fail2ban || failed=1
+  run_step "Enabling and starting fail2ban" enable_and_start_fail2ban || failed=1
+  run_step "Checking fail2ban status" status_fail2ban || failed=1
+  return "$failed"
 }
 
 main "$@"

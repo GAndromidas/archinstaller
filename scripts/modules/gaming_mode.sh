@@ -26,14 +26,20 @@ check_and_enable_multilib() {
 	local was_enabled=false
 	grep -q "^\[multilib\]" /etc/pacman.conf 2>/dev/null && was_enabled=true
 
-	enable_multilib_repo
+	if ! enable_multilib_repo; then
+		return 1
+	fi
 
 	if [[ "$was_enabled" == false ]]; then
 		# Sync-only (no -u): the repo is brand-new so databases must refresh
 		# before installs, but a second full system upgrade mid-run is waste.
 		# This is the one legitimate bare -Sy — do not "fix" into -Syu.
-		sudo -n pacman -Sy --noconfirm >>"$INSTALL_LOG" 2>&1
+		if ! sudo -n pacman -Sy --noconfirm >>"$INSTALL_LOG" 2>&1; then
+			log_error "Failed to sync pacman databases after enabling multilib"
+			return 1
+		fi
 	fi
+	return 0
 }
 
 # ===== YAML Parsing Functions =====
@@ -124,7 +130,13 @@ install_aur_packages() {
 }
 
 install_flatpak_packages() {
-	if ! command -v flatpak >/dev/null; then ui_warn "flatpak is not installed. Skipping gaming Flatpaks."; return; fi
+	if ! command -v flatpak >/dev/null; then
+		ui_warn "flatpak is not installed. Skipping gaming Flatpaks."
+		if [[ ${#flatpak_gaming_programs[@]} -gt 0 ]]; then
+			GAMING_ERRORS+=("flatpak missing for: ${flatpak_gaming_programs[*]}")
+		fi
+		return
+	fi
 	# Flathub remote is added once in system_preparation.sh — no need to check here
 
 	if [[ ${#flatpak_gaming_programs[@]} -eq 0 ]]; then
@@ -236,7 +248,9 @@ main() {
 	fi
 
 	# Crucial: Ensure multilib is actually working before attempting to install steam/wine
-	check_and_enable_multilib
+	if ! check_and_enable_multilib; then
+		GAMING_ERRORS+=("multilib repository setup")
+	fi
 
 	# LACT is AMDGPU-only — drop it on NVIDIA/Intel/VM systems
 	filter_gpu_specific_packages
@@ -291,9 +305,11 @@ main() {
 
 	if [ ${#GAMING_ERRORS[@]} -gt 0 ]; then
 		ui_warn "Gaming Mode completed with ${#GAMING_ERRORS[@]} failure(s): ${GAMING_ERRORS[*]}"
+		return 1
 	else
 		ui_success "Gaming Mode installation complete!"
 		ui_info "Your system is now optimized for gaming with Ananicy-Cpp and gaming tools."
+		return 0
 	fi
 }
 

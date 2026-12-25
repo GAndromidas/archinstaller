@@ -18,7 +18,7 @@ install_yay() {
   # Ensure base-devel, git, and go are installed (required for building yay)
   log_info "Ensuring base-devel, git, and go are installed..."
   if ! sudo -v; then
-    log_error "Failed to refresh sudo -n credentials. Cannot proceed with yay installation."
+    log_error "Failed to refresh sudo credentials. Cannot proceed with yay installation."
     return 1
   fi
   local pacman_retries=3
@@ -70,8 +70,11 @@ install_yay() {
   # download size, no use for it without gdb work on yay itself). Building
   # separately lets us install only the real package below.
   ui_info "Building yay..."
-  echo -e "${THEME_TEXT}Please enter your sudo -n password to build and install yay:${RESET}"
-  sudo -v
+  ui_info "Refreshing sudo credentials to build and install yay..."
+  if ! sudo -v; then
+    log_error "Failed to refresh sudo credentials before building yay."
+    return 1
+  fi
   if makepkg -s --noconfirm --needed 2>&1 | tee -a "$INSTALL_LOG"; then
     log_success "yay built successfully"
   else
@@ -111,16 +114,20 @@ install_yay() {
   # Configure yay for faster AUR builds
   ui_info "Configuring yay..."
   local yay_config_dir="$HOME/.config/yay"
-  mkdir -p "$yay_config_dir"
-  cat > "$yay_config_dir/config.json" << 'YAYEOF'
+  mkdir -p "$yay_config_dir" || { log_error "Failed to create yay config directory: $yay_config_dir"; return 1; }
+  if ! cat > "$yay_config_dir/config.json" << 'YAYEOF'
 {
     "bottomup": true,
     "devel": false,
     "cleanAfter": false,
-    "batchInstall": true
+    "batchinstall": true
 }
 YAYEOF
-  log_success "yay configured with BatchInstall=true for faster AUR builds"
+  then
+    log_error "Failed to write yay configuration"
+    return 1
+  fi
+  log_success "yay configured with batchinstall=true for faster AUR builds"
 
   # Import GPG keys for makepkg (reduces AUR build key errors; failures are non-fatal).
   # Key 0xEA33F3A8DE0F8D6E is the `yay` upstream release signing key

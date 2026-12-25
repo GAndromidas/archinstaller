@@ -12,7 +12,7 @@
 # SSHD_MAIN_CONFIG. Run with the suite: bash tests/integration.sh
 set -uo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-FX="$(mktemp -d /tmp/opencode/unit_ssh.XXXXXX)"
+FX="$(mktemp -d "${TMPDIR:-/tmp}/archinstaller-unit-ssh.XXXXXX")"
 trap 'rm -rf "$FX"' EXIT
 export INSTALL_LOG="$FX/test.log"
 export SSHD_MAIN_CONFIG="$FX/sshd_config"
@@ -27,6 +27,11 @@ assert_eq() {
   if [[ "$got" == "$want" ]]; then PASS=$((PASS+1)); echo "PASS: $name";
   else FAIL=$((FAIL+1)); echo "FAIL: $name — got '$got', want '$want'"; fi
 }
+assert_true() {
+  local name="${1:-}"; shift
+  if "$@"; then PASS=$((PASS+1)); echo "PASS: $name";
+  else FAIL=$((FAIL+1)); echo "FAIL: $name"; fi
+}
 
 # --- sudo shim: drop -n, run the real tool unprivileged (fixtures are ours) ---
 SSHD_T_RC="${SSHD_T_RC:-0}"
@@ -36,7 +41,15 @@ sudo() {
     grep) command grep "${@:2}" ;;
     awk)  command awk "${@:2}" ;;
     cp)   command cp "${@:2}" ;;
-    sshd) [[ "${2:-}" == "-t" ]] && return "$SSHD_T_RC" || command sshd "${@:2}" ;;
+    sshd)
+      if [[ "${2:-}" == "-t" ]]; then
+        return "$SSHD_T_RC"
+      elif [[ "${2:-}" == "-T" && "${SSHD_FAKE_T:-0}" == "1" ]]; then
+        printf '%s\n' "${SSHD_T_OUTPUT:-}"
+      else
+        command sshd "${@:2}"
+      fi
+      ;;
     *) command "$@" ;;
   esac
 }
@@ -105,6 +118,14 @@ rc=$?
 assert_contains "rollback-warning" "$out" "rolling back"
 assert_eq "rollback-rc" "$rc" "1"
 assert_eq "rollback-restore" "$(head -1 "$SSHD_MAIN_CONFIG")" "PermitRootLogin yes"
+
+# 5. CASE-INSENSITIVE PARSING: OpenSSH 10.6 capitalizes sshd -T keys.
+port=$(SSHD_FAKE_T=1 SSHD_T_OUTPUT=$'Port 2222\nPermitRootLogin prohibit-password' get_sshd_port)
+assert_eq "sshd-t-capitalized-port" "$port" "2222"
+assert_true "verify.sh sshd -T parser is case-insensitive" \
+  grep -Fq 'tolower($1)=="permitrootlogin"' "$ROOT_DIR/scripts/verify.sh"
+assert_true "system_services.sh sshd -T parser is case-insensitive" \
+  grep -Fq 'tolower($1)=="permitrootlogin"' "$ROOT_DIR/scripts/modules/system_services.sh"
 
 echo ""; echo "unit-ssh: $PASS passed, $FAIL failed"
 [[ "$FAIL" -eq 0 ]]

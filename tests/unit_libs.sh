@@ -81,6 +81,14 @@ assert_eq "null-filtered" "${PKGS[*]}" "foo bar"
 rm -f /tmp/archinstaller_unit_pkgs.yaml
 assert_rc "yaml-missing-file" 1 read_yaml_packages /nonexistent.yaml '.x' PKGS
 assert_rc "yaml-empty-args" 1 read_yaml_packages
+yaml_key_file=$(mktemp /tmp/archinstaller_unit_key.XXXXXX) || exit 1
+printf 'a:\n  b: 1\n' > "$yaml_key_file"
+yq() { return 1; }
+assert_rc "yaml-key-strict-yq-failure" 1 yaml_key_exists "$yaml_key_file" '.a.b'
+yq() { return 0; }
+assert_rc "yaml-key-strict-yq-success" 0 yaml_key_exists "$yaml_key_file" '.a.b'
+unset -f yq
+rm -f "$yaml_key_file"
 
 # --- package: unknown manager fails, empty names fail ----------------------
 assert_rc "unknown-manager" 1 is_package_installed bogus foo

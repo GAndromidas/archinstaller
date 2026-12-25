@@ -16,7 +16,10 @@ enable_multilib_repo() {
         return 0
     fi
 
-    echo -e "\n[multilib]\nInclude = /etc/pacman.d/mirrorlist" | sudo -n tee -a "$pacman_conf" >/dev/null
+    if ! echo -e "\n[multilib]\nInclude = /etc/pacman.d/mirrorlist" | sudo -n tee -a "$pacman_conf" >/dev/null; then
+        log_error "Failed to enable multilib repository in $pacman_conf"
+        return 1
+    fi
     log_success "Enabled multilib repository"
 }
 fi
@@ -669,24 +672,31 @@ EOF
 
 # Function to ensure a default mirrorlist exists before any pacman operation
 generate_default_mirrorlist() {
-  if [ -s "/etc/pacman.d/mirrorlist" ]; then
+  local mirrorlist="${1:-/etc/pacman.d/mirrorlist}"
+
+  if [ -s "$mirrorlist" ]; then
     return 0
   fi
 
   log_info "Mirrorlist empty or missing. Generating default..."
 
   if command -v reflector >/dev/null 2>&1; then
-    sudo -n reflector --latest 10 --protocol https --sort rate --save /etc/pacman.d/mirrorlist >>"$INSTALL_LOG" 2>&1 && {
+    sudo -n reflector --latest 10 --protocol https --sort rate --save "$mirrorlist" >>"$INSTALL_LOG" 2>&1 && {
       log_success "Default mirrorlist generated with reflector."
       return 0
     }
   fi
 
-  sudo -n tee /etc/pacman.d/mirrorlist >/dev/null <<'EOF'
+  if ! sudo -n tee "$mirrorlist" >/dev/null <<'EOF'
 ## Default Arch Linux mirrorlist
 Server = https://geo.mirror.pkgbuild.com/$repo/os/$arch
 EOF
+  then
+    log_error "Failed to create a basic mirrorlist"
+    return 1
+  fi
   log_success "Basic mirrorlist created."
+  return 0
 }
 
 # Function to update mirrors using rate-mirrors (silent with confirmation)
@@ -722,12 +732,15 @@ update_system_mirrors() {
   
   # Run mirror update synchronously to avoid race condition with subsequent pacman operations
   if sudo -n rate-mirrors --allow-root --save /etc/pacman.d/mirrorlist "$mirror_repo" >>"$INSTALL_LOG" 2>&1; then
-    sudo -n pacman -Syy >>"$INSTALL_LOG" 2>&1
-    ui_success "Mirrors updated successfully"
-    # Record the ranking so resume/re-runs skip it for 7 days. Never
-    # written in dry-run (preview runs must not mutate resume state).
-    if [[ "${DRY_RUN:-false}" != true ]] && declare -f state_write >/dev/null 2>&1; then
-      state_write "MIRRORS_RANKED: $(date +%F)"
+    if sudo -n pacman -Syy >>"$INSTALL_LOG" 2>&1; then
+      ui_success "Mirrors updated successfully"
+      # Record the ranking so resume/re-runs skip it for 7 days. Never
+      # written in dry-run (preview runs must not mutate resume state).
+      if [[ "${DRY_RUN:-false}" != true ]] && declare -f state_write >/dev/null 2>&1; then
+        state_write "MIRRORS_RANKED: $(date +%F)"
+      fi
+    else
+      log_warning "Mirrors ranked, but pacman database sync failed; continuing with existing databases"
     fi
   else
     log_warning "Mirror update failed, continuing with existing mirrors"
@@ -765,7 +778,7 @@ is_vm() {
 is_headless_system() {
   # Check for display manager — one systemctl query for all DMs instead of
   # five sequential probes (each prints its unit status; look for "active").
-  if systemctl is-active gdm sddm lightdm lxdm slim 2>/dev/null | grep -q '^active$'; then
+  if systemctl is-active gdm plasmalogin lightdm lxdm slim 2>/dev/null | grep -q '^active$'; then
     return 1  # Not headless
   fi
 

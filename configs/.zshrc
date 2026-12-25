@@ -12,8 +12,8 @@ export ZSH="$HOME/.oh-my-zsh"
 ZSH_THEME="agnoster"
 DEFAULT_USER=$USER
 
-# Oh-My-ZSH Auto Update
-zstyle ':omz:update' mode auto      # Update automatically without asking
+# Oh-My-ZSH updates: keep shell startup offline/fast; run `omz update` manually.
+zstyle ':omz:update' mode disabled
 # Plugins
 # git: Git integration with aliases and prompt info
 # fzf: Fuzzy finder for commands (Ctrl+R), files (Ctrl+T), and directories (Alt+C)
@@ -241,8 +241,10 @@ alias cd='z'  # Replace cd with zoxide for smart directory jumping
 # Starship - Modern prompt with git integration
 eval "$(starship init zsh)"
 
-# Fastfetch - Display system information on shell start
-fastfetch
+# Fastfetch - Display system information on interactive shell start
+if [[ $- == *i* ]] && command -v fastfetch >/dev/null 2>&1; then
+  fastfetch
+fi
 
 # =============================================================================
 # Additional Functions

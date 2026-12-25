@@ -1,12 +1,10 @@
 # ArchInstaller
 
-**Automated, hardware-aware post-installation setup for Arch Linux and EndeavourOS.**
+**A full Arch Linux installer plus a hardware-aware post-install configurator.**
 
-ArchInstaller turns a fresh, minimal Arch install into a fully configured
-desktop or server in one guided run. It detects your CPU, GPU, storage type, laptop
-model, desktop environment, and bootloader, then applies targeted configuration for
-*your* hardware instead of generic one-size-fits-all settings — and it's safe to
-re-run if something is interrupted.
+`archiso-install.sh` installs Arch Linux from the official Arch ISO onto a
+selected disk. `install.sh` remains the separate post-install configurator for
+an existing Arch Linux or EndeavourOS system.
 
 ```
 ./install.sh
@@ -16,49 +14,148 @@ re-run if something is interrupted.
 
 ## Contents
 
+- [Full installation from the Arch ISO](#full-installation-from-the-arch-iso)
 - [Features](#features)
 - [Requirements](#requirements)
 - [Quick start](#quick-start)
 - [Installation modes](#installation-modes)
 - [Command-line options](#command-line-options)
-- [What it does, step by step](#what-it-does-step-by-step)
-- [Project structure](#project-structure)
-- [Configuration files](#configuration-files)
+- [What the post-install configurator does](#what-the-existing-post-install-configurator-does)
 - [Resuming an interrupted install](#resuming-an-interrupted-install)
 - [Logs](#logs)
 - [Safety model](#safety-model)
 - [Troubleshooting](#troubleshooting)
-- [Testing / development](#testing--development)
-- [Contributing](#contributing)
 - [License](#license)
+
+---
+
+## Full installation from the Arch ISO
+
+Boot the **official Arch Linux ISO in UEFI mode** and connect it to the
+internet. The live ISO does not include Git or curl, so install the small
+download/bootstrap tools first, then clone the project and launch the installer
+as root. The installer installs Gum into the temporary live ISO session when
+needed, then guides you through the choices with arrow-key menus:
+
+```bash
+pacman -Sy --needed git curl pciutils
+git clone https://github.com/GAndromidas/archinstaller.git
+cd archinstaller
+bash ./archiso-install.sh
+```
+
+For Wi-Fi, connect from the ISO with `iwctl` before running these commands.
+During installation, if `curl`, `git`, `lspci`, or `gum` is missing, the
+installer installs its corresponding package into the temporary live ISO
+environment before touching the target disk.
+
+The recommended `Standard` profile reflects this project's current desktop
+setup: KDE Plasma with KDE's Plasma Login Manager (`plasma-login-manager`,
+`plasmalogin.service`), Btrfs subvolumes (`@`, `@home`, `@log`, `@pkg`),
+systemd-boot, Athens timezone, US console keymap, English and Greek locales,
+zstd-compressed zram, Snapper, and the project's app and shell configuration.
+Standard and Minimal also use the Darkly desktop/widget style, Kora icons, and
+the configured Plasma panels. The thermal-monitor widget is included. Personal
+wallpapers, weather locations, and hardware-specific sensor selections are not
+copied; the desktop uses Plasma's default wallpaper and those widgets can be
+configured after installation.
+The `Minimal` profile is a lean KDE Plasma desktop with essential apps; `Server`
+is headless. Both desktop profiles include KDE's Plasma Login Manager and
+automatically sign in to the new account. The installer selects CPU
+microcode and firmware from detected hardware, and only adds a graphics stack
+for desktop profiles and the detected GPU vendor. NVIDIA's open driver is
+selected only when the card is identifiable as Turing or newer; older or
+unidentified cards get a visible warning and the Mesa/Nouveau fallback.
+
+| Profile | Installs |
+|---|---|
+| `standard` (default) | KDE Plasma desktop, audio, terminal, current app set, SSH, and project configuration |
+| `minimal` | Lean KDE Plasma desktop, audio, terminal, and essential apps |
+| `server` | Base system, SSH, Docker, and server utilities; no desktop |
+
+The wizard uses arrow keys to choose the profile, filesystem, optional Gaming
+Mode, optional AUR packages, and target disk. It asks for the account name and
+computer name in short input fields and shows a full review before erasing
+anything. Games are off by default and are offered only for Standard.
+Advanced users can still choose options with `--profile standard|minimal|server`
+and `--filesystem btrfs|ext4`; `host` remains a compatibility alias for
+`standard`. `--gaming` / `--no-gaming` and `--aur` / `--no-aur` can also
+preselect those choices. `--no-aur` skips optional AUR applications; the
+Darkly/Kora appearance packages are always built from AUR for desktop profiles.
+See `bash ./archiso-install.sh --help`.
+
+**This is a destructive installer.** It supports UEFI/systemd-boot only,
+offers Btrfs or ext4, and does not offer disk encryption. It erases every
+partition on one explicitly selected whole disk, creates a 1 GiB EFI partition
+and a root partition. The Gum disk menu excludes mounted disks and the ISO boot
+disk; the installer never chooses a disk automatically. After reviewing the
+plan, confirm the erase action and type the selected device path as a final
+safeguard. Back up anything important and verify the device path carefully.
+No swap partition is created. Network-dependent firewall and
+Flatpak setup runs through a retrying first-boot service. AUR packages are
+community-maintained. The required Darkly and Kora theme packages are also
+community-maintained and are built during installation; review and trust their
+PKGBUILDs before proceeding.
+
+**Automatic sign-in:** Standard and Minimal start the new user's Plasma
+session without showing a login prompt. Anyone with physical access can reach
+that account's desktop, so this is unsuitable for shared or unattended
+devices. To restore the login prompt after installation, remove the `User` and
+`Session` entries under `[Autologin]` in `/etc/plasmalogin.conf`.
+
+You can inspect the package and disk plan without formatting or requiring a
+network connection. Hardware-specific details in this preview require
+`pciutils` (`lspci`); otherwise the installer reports that it is using generic
+hardware defaults:
+
+```bash
+bash ./archiso-install.sh --dry-run
+```
+
+The full installer stages the project in the ISO's RAM-backed `/run` before
+partitioning and leaves its source files under `/opt/archinstaller` in the new
+system. The target disk must still be unmounted and cannot be the ISO boot
+disk. It does not copy system data, Wi-Fi credentials, or existing accounts.
+Review the installer's final summary and exact disk confirmation before
+continuing.
 
 ---
 
 ## Features
 
 - **Hardware-aware CPU configuration** — Intel/AMD detection with the correct microcode package
-- **Automatic GPU driver installation** — AMD/Intel, picks the right driver stack
+- **Hardware-aware GPU selection** — AMD/Intel stacks and supported NVIDIA open drivers; avoids unrelated vendor stacks
 - **Storage detection** — NVMe/SSD/HDD reported, kernel scheduler defaults kept
 - **Desktop environment detection** — KDE Plasma 6+, GNOME 46+, Cosmic get DE-specific tweaks
 - **Laptop detection and configuration** — manufacturer/model-aware power and function-key handling
 - **Security hardening** — UFW or Firewalld, plus Fail2ban with SSH jail protection
-- **Gaming Mode** (optional) — Steam, Wine, Ananicy-Cpp, MangoHud, Goverlay, Heroic, LACT (AMD GPU control), and multilib setup
+- **Gaming Mode** (optional) — Steam, Wine, Ananicy-Cpp, MangoHud, Goverlay, Heroic, LACT (AMD GPU control), and multilib setup for supported desktop profiles
 - **AMD P-State detection** with kernel cmdline enablement where supported
 - **Wake-on-LAN configuration** for wired desktops (explicit opt-in)
 - **Zsh + Oh My Zsh + Starship prompt**, pre-configured
-- **Three bootloaders supported** — GRUB, systemd-boot, and Limine — each with configured timeouts and kernel params
+- **Three bootloaders supported by `install.sh`** — GRUB, systemd-boot, and Limine — each with configured timeouts and kernel params
 - **Resumable installs** — re-running after an interruption skips completed steps
 - **Dry-run mode** — preview every step with no changes made to your system
 
 ## Requirements
 
+### Full installer (`archiso-install.sh`)
+
+- The official Arch Linux ISO booted in UEFI mode
+- Root shell (the official ISO logs in as root) and a working internet connection
+- One explicitly selected whole disk whose contents can be erased
+- A terminal for the Gum wizard, password entry, and disk confirmation
+
+### Post-install configurator (`install.sh`)
+
 - A fresh Arch Linux or EndeavourOS installation
-- An active internet connection
-- A regular (non-root) user account with `sudo` privileges
+- A regular (non-root) user account with `sudo` privileges and an active internet connection
 - At least 2 GB of free disk space
-- One of the supported bootloaders already installed: GRUB, systemd-boot, or Limine
+- One supported bootloader already installed: GRUB, systemd-boot, or Limine
 
 ## Quick start
+
+For an already installed Arch Linux or EndeavourOS system:
 
 ```bash
 git clone https://github.com/GAndromidas/archinstaller.git
@@ -76,7 +173,7 @@ Want to see what would happen first, with zero changes to your system?
 ./install.sh --dry-run
 ```
 
-## Installation modes
+## Installation modes (`install.sh` only)
 
 | Mode         | Best for                              | What you get                                             |
 |--------------|----------------------------------------|-----------------------------------------------------------|
@@ -84,10 +181,13 @@ Want to see what would happen first, with zero changes to your system?
 | **Minimal**  | New users, lightweight installs        | Essential tools only, smaller footprint                   |
 | **Server**   | Headless machines                       | SSH, Docker-ready, server utilities — no desktop packages, no Gaming Mode |
 
-Gaming Mode is offered as an optional extra step during Standard/Minimal installs
-(it's skipped automatically in Server mode).
+The existing post-install configurator offers Gaming Mode during
+Standard/Minimal runs (it is skipped automatically in Server mode). The full
+installer offers Standard and Minimal KDE desktops plus a headless Server
+profile; `host` remains a CLI alias for Standard. Gaming packages are offered
+only in the full installer's Standard profile.
 
-## Command-line options
+## Command-line options (`install.sh`)
 
 ```
 -h, --help      Show the help message and exit
@@ -108,7 +208,7 @@ parameter changes) are still confirmed interactively even in `--yes` mode.
 ./install.sh --verbose        # see full package manager output as it happens
 ```
 
-## What it does, step by step
+## What the existing post-install configurator does
 
 The installer runs 10 steps end to end, shown live in the dashboard. Steps marked
 *(ask)* pause for confirmation before making changes:
@@ -125,63 +225,6 @@ The installer runs 10 steps end to end, shown live in the dashboard. Steps marke
 | 8 | Fail2ban Setup | SSH jail protection |
 | 9 | Wake-on-LAN Configuration | Wired desktops only, explicit opt-in (default: off) |
 | 10 | Maintenance | Cleanup, orphan removal, final system checks |
-
-## Project structure
-
-```
-archinstaller/
-├── install.sh                    # Entry point: argument parsing, menu, step orchestration
-├── configs/                      # Config files copied/applied during setup
-│   ├── programs.yaml             #   package lists per mode/desktop environment
-│   ├── gaming_mode.yaml          #   gaming package list
-│   ├── config.jsonc              #   app config
-│   ├── MangoHud.conf             #   MangoHud overlay defaults
-│   ├── starship.toml             #   Starship prompt theme
-│   └── .zshrc                    #   default Zsh config
-├── scripts/
-│   ├── common.sh                 # Shared helpers: menus, logging, summaries, multilib, etc.
-│   ├── lib/                      # Core libraries
-│   │   ├── core.sh               #   base logging/step primitives
-│   │   ├── ui.sh                 #   confirm/prompt helpers (gum + plain-text fallback)
-│   │   ├── dashboard.sh          #   live progress dashboard
-│   │   ├── package.sh            #   pacman/AUR/Flatpak install helpers + retry logic
-│   │   ├── system.sh             #   hardware detection (CPU, laptop, etc.)
-│   │   ├── config.sh             #   YAML config loading (yq-based, with fallback)
-│   │   └── state.sh              #   resumable step-state tracking
-│   ├── modules/                  # One file per installation step (see table above)
-│   │   ├── system_preparation.sh
-│   │   ├── shell_setup.sh
-│   │   ├── yay.sh
-│   │   ├── programs.sh
-│   │   ├── gaming_mode.sh
-│   │   ├── bootloader_config.sh
-│   │   ├── system_services.sh
-│   │   ├── fail2ban.sh
-│   │   ├── wakeonlan_config.sh
-│   │   └── maintenance.sh
-│   └── verify.sh                 # Post-reboot verification (read-only, run after rebooting)
-├── tests/
-│   └── syntax.sh                 # Dependency-free `bash -n` smoke test for every script
-├── LICENSE
-└── README.md
-```
-
-`scripts/modules/` is the single source of truth for every installation step —
-there are no duplicate/legacy copies elsewhere in the tree.
-
-## Configuration files
-
-- **`configs/programs.yaml`** — the package list. Grouped by installation mode and
-  desktop environment, each entry has a name and a short description shown during
-  install. Edit this to add/remove packages from your own installs.
-- **`configs/gaming_mode.yaml`** — the Gaming Mode package list, same format.
-- **`configs/config.jsonc`**, **`configs/MangoHud.conf`**, **`configs/starship.toml`**,
-  **`configs/.zshrc`** — dotfiles/app configs applied as part of Shell Setup /
-  Gaming Mode.
-
-YAML lists are parsed with [`yq`](https://github.com/mikefarah/yq) when available;
-the installer falls back to a plain-text parser if `yq` isn't installed, so no
-extra setup is required.
 
 ## Resuming an interrupted install
 
@@ -251,51 +294,12 @@ gets installed.
 **I want to start over from scratch.**
 Delete the state file and re-run: `rm /var/tmp/archinstaller.state`.
 
-**`gum` isn't installed / I'm in a bare terminal.**
-The installer works without `gum` — menus and prompts fall back to plain
-`read`-based text prompts automatically.
-
-## Testing / development
-
-A dependency-free syntax smoke test is included:
-
-```bash
-bash tests/syntax.sh
-```
-
-This runs `bash -n` across every script in the repository. It's intentionally
-simple (no external dependencies) so it can run anywhere, including CI.
-
-A broader harness is also included:
-
-```bash
-bash tests/integration.sh            # static checks (syntax, unit, shellcheck errors)
-bash tests/integration.sh --run-vm   # plus: boot the Arch ISO in QEMU with
-                                     # this project shared in (needs ARCH_ISO)
-```
-
-The VM phase is opt-in and skips cleanly when QEMU/OVMF/ISO are missing —
-it prepares the VM and prints the exact in-guest commands, since the
-in-guest archinstall run itself is interactive and version-sensitive.
-
-For deeper static analysis during development, [ShellCheck](https://www.shellcheck.net/)
-is recommended:
-
-```bash
-shellcheck -x scripts/**/*.sh install.sh
-```
-
-## Contributing
-
-Issues and pull requests are welcome. A few guidelines:
-
-- Keep `scripts/modules/` as the single source of truth for step logic — no
-  parallel/duplicate copies.
-- Run `bash tests/syntax.sh` and ShellCheck before opening a PR.
-- New config-file edits should be idempotent (check before writing) to keep
-  re-runs safe.
-- Prefer extending `scripts/common.sh` / `scripts/lib/` for logic shared across
-  more than one module, rather than copy-pasting.
+**Gum is unavailable in the Arch ISO.**
+The full ISO installer installs Gum from the official Arch repositories into
+the live session before opening the wizard. If that package install fails,
+connect to the network and rerun the installer; it does not silently fall back
+to text prompts. The separate post-install configurator retains its own
+plain-text fallback.
 
 ## License
 

@@ -18,6 +18,14 @@ set -uo pipefail
 VERBOSE=false
 [[ "${1:-}" == "--verbose" || "${1:-}" == "-v" ]] && VERBOSE=true
 
+# Prompt once for sudo when interactive, then use noninteractive sudo -n for
+# all privileged read-only probes below (no hidden prompts mid-check).
+if [[ "$EUID" -ne 0 ]] && command -v sudo >/dev/null 2>&1; then
+  if ! sudo -n true 2>/dev/null && [[ -t 0 ]]; then
+    sudo -v || true
+  fi
+fi
+
 if [ -t 1 ]; then
   RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'
   BLUE='\033[38;2;62;147;175m'; MUTED='\033[38;2;108;112;134m'; BOLD='\033[1m'; RESET='\033[0m'
@@ -85,18 +93,18 @@ if command -v efibootmgr &>/dev/null; then
       [[ -d "$esp" ]] || continue
       loader_unix=$(echo "$loader" | tr '\\' '/')
       dir=$(dirname "$loader_unix")
-      if sudo test -f "$esp$dir/limine.conf" 2>/dev/null || [[ -f "$esp$dir/limine.conf" ]]; then
+      if sudo -n test -f "$esp$dir/limine.conf" 2>/dev/null || [[ -f "$esp$dir/limine.conf" ]]; then
         found=true; resolved="$esp$dir/limine.conf"; break
       fi
     done
     if [[ "$found" == false ]]; then
-      if sudo test -f /boot/limine.conf 2>/dev/null || [[ -f /boot/limine.conf ]]; then
+      if sudo -n test -f /boot/limine.conf 2>/dev/null || [[ -f /boot/limine.conf ]]; then
         found=true; resolved="/boot/limine.conf"
       fi
     fi
     if [[ "$found" == true ]]; then
       ok "Boot$num ($loader) resolves to a limine.conf"
-      if sudo grep -qE '^[[:space:]]*protocol:' "$resolved" 2>/dev/null || grep -qE '^[[:space:]]*protocol:' "$resolved" 2>/dev/null; then
+      if sudo -n grep -qE '^[[:space:]]*protocol:' "$resolved" 2>/dev/null || grep -qE '^[[:space:]]*protocol:' "$resolved" 2>/dev/null; then
         ok "Boot$num menu ($resolved) has bootable entries"
       else
         bad "Boot$num menu ($resolved) has no protocol: entries — activating anything in it panics"
@@ -104,7 +112,7 @@ if command -v efibootmgr &>/dev/null; then
     else
       bad "Boot$num ($loader) has no limine.conf (same-dir or /boot/limine.conf) — booting it shows '[config file not found]'"
     fi
-  done < <(sudo efibootmgr -v 2>/dev/null || efibootmgr -v 2>/dev/null || true)
+  done < <(sudo -n efibootmgr -v 2>/dev/null || efibootmgr -v 2>/dev/null || true)
 else
   info "efibootmgr not available, skipping NVRAM entry check"
 fi
@@ -164,8 +172,8 @@ fi
 if grep -qE '^\S+\s+/\s+btrfs' /proc/mounts 2>/dev/null; then
   ok "Root filesystem: btrfs"
   if command -v snapper &>/dev/null; then
-    snap_count=$(sudo snapper -c root list 2>/dev/null | awk 'NR>2 && $1 ~ /^[0-9]+$/ {count++} END {print count+0}')
-    if sudo snapper -c root list &>/dev/null; then
+    snap_count=$(sudo -n snapper -c root list 2>/dev/null | awk 'NR>2 && $1 ~ /^[0-9]+$/ {count++} END {print count+0}')
+    if sudo -n snapper -c root list &>/dev/null; then
       # Not requiring a separate /.snapshots mountpoint deliberately: for
       # the common single-subvolume layout it's just a nested subvolume
       # inside the already-mounted root filesystem, with no separate mount
@@ -197,31 +205,33 @@ elif grep -qE '^\S+\s+/\s+ext4' /proc/mounts 2>/dev/null; then
   ok "Root filesystem: ext4"
   if command -v tune2fs &>/dev/null; then
     root_dev=$(findmnt -n -o SOURCE / 2>/dev/null)
-    reserved=$(sudo tune2fs -l "$root_dev" 2>/dev/null | awk -F': ' '/Reserved block count/{print $2}')
+    reserved=$(sudo -n tune2fs -l "$root_dev" 2>/dev/null | awk -F': ' '/Reserved block count/{print $2}')
     info "Reserved blocks: ${reserved:-unknown}"
   fi
 fi
 
 section "Security"
 
-if command -v ufw &>/dev/null; then
-  if sudo ufw status 2>/dev/null | grep -q "^Status: active"; then
-    ok "UFW is active"
-  else
-    bad "UFW is installed but not active"
-  fi
-elif command -v firewall-cmd &>/dev/null; then
-  if sudo firewall-cmd --state 2>/dev/null | grep -q "running"; then
-    ok "Firewalld is active"
-  else
-    bad "Firewalld is installed but not running"
-  fi
+ufw_installed=false
+firewalld_installed=false
+command -v ufw &>/dev/null && ufw_installed=true
+command -v firewall-cmd &>/dev/null && firewalld_installed=true
+if [[ "$ufw_installed" == true ]] && sudo -n ufw status 2>/dev/null | grep -q "^Status: active"; then
+  ok "UFW is active"
+elif [[ "$firewalld_installed" == true ]] && sudo -n firewall-cmd --state 2>/dev/null | grep -q "running"; then
+  ok "Firewalld is active"
+elif [[ "$ufw_installed" == true && "$firewalld_installed" == true ]]; then
+  bad "UFW and Firewalld are installed but neither is active"
+elif [[ "$ufw_installed" == true ]]; then
+  bad "UFW is installed but not active"
+elif [[ "$firewalld_installed" == true ]]; then
+  bad "Firewalld is installed but not running"
 else
   warn "No firewall found (ufw/firewalld)"
 fi
 
 if systemctl is-active --quiet fail2ban 2>/dev/null; then
-  jails=$(sudo fail2ban-client status 2>/dev/null | grep "Jail list" | sed 's/.*://;s/,/ /g; s/^[[:space:]]*//')
+  jails=$(sudo -n fail2ban-client status 2>/dev/null | grep "Jail list" | sed 's/.*://;s/,/ /g; s/^[[:space:]]*//')
   if [[ -n "$jails" ]]; then
     ok "fail2ban active, jails: $jails"
     if echo "$jails" | grep -qw sshd; then
@@ -239,8 +249,8 @@ else
 fi
 
 if command -v sshd &>/dev/null; then
-  ssh_t=$(sudo sshd -T 2>&1); ssh_rc=$?
-  prl=$(awk '$1=="permitrootlogin" {print $2; exit}' <<< "$ssh_t")
+  ssh_t=$(sudo -n sshd -T 2>&1); ssh_rc=$?
+  prl=$(awk 'tolower($1)=="permitrootlogin" {print $2; exit}' <<< "$ssh_t")
   case "${prl,,}" in
     prohibit-password|no)
       ok "sshd PermitRootLogin is hardened ($prl)"
@@ -254,9 +264,9 @@ if command -v sshd &>/dev/null; then
         _dropin="/etc/ssh/sshd_config.d/00-archinstaller-hardening.conf"
         _xg=/etc/ssh/sshd_config
         _fileok=false
-        if [[ -f "$_dropin" ]] && sudo grep -qi '^[[:space:]]*PermitRootLogin[[:space:]]\+prohibit-password' "$_dropin" 2>/dev/null; then
-          _incl=$(sudo grep -nE '^[[:space:]]*Include[[:space:]].*sshd_config\.d' "$_xg" 2>/dev/null | head -1 | cut -d: -f1)
-          if [[ -n "$_incl" ]] && sudo awk -v n="$_incl" '
+        if [[ -f "$_dropin" ]] && sudo -n grep -qi '^[[:space:]]*PermitRootLogin[[:space:]]\+prohibit-password' "$_dropin" 2>/dev/null; then
+          _incl=$(sudo -n grep -nE '^[[:space:]]*Include[[:space:]].*sshd_config\.d' "$_xg" 2>/dev/null | head -1 | cut -d: -f1)
+          if [[ -n "$_incl" ]] && sudo -n awk -v n="$_incl" '
               NR >= n { exit 0 }
               /^[[:space:]]*#/ { next }
               /^[[:space:]]*$/ { next }

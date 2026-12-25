@@ -95,7 +95,7 @@ harden_sshd() {
   [[ -f "$dropin" ]] || created_by_us=true
 
   local effective=""
-  effective=$(sudo -n sshd -T 2>/dev/null | awk '$1=="permitrootlogin" {print $2; exit}' || true)
+  effective=$(sudo -n sshd -T 2>/dev/null | awk 'tolower($1)=="permitrootlogin" {print $2; exit}' || true)
   if sshd_hardened_enough "$effective"; then
     log_info "SSH hardening already in effect (PermitRootLogin $effective) — nothing to do"
     return 0
@@ -136,11 +136,11 @@ harden_sshd() {
     fi
     return 0
   fi
-  effective=$(sudo -n sshd -T 2>/dev/null | awk '$1=="permitrootlogin" {print $2; exit}' || true)
+  effective=$(sudo -n sshd -T 2>/dev/null | awk 'tolower($1)=="permitrootlogin" {print $2; exit}' || true)
   if ! sshd_hardened_enough "$effective"; then
     log_warning "SSH hardening could not be confirmed via sshd -T — re-verifying the Include directive in sshd_config"
     if harden_sshd_restore_include; then
-      effective=$(sudo -n sshd -T 2>/dev/null | awk '$1=="permitrootlogin" {print $2; exit}' || true)
+      effective=$(sudo -n sshd -T 2>/dev/null | awk 'tolower($1)=="permitrootlogin" {print $2; exit}' || true)
     fi
   fi
   if ! sshd_hardened_enough "$effective"; then
@@ -150,7 +150,7 @@ harden_sshd() {
     # verification instead of deterministically failing the step.
     local _t_out="" _t_rc=0 _t_prl="" _sshd_t_err _dir_list _prl_files
     _t_out=$(sudo -n sshd -T 2>/dev/null) || _t_rc=$?
-    _t_prl=$(awk '$1=="permitrootlogin" {print; exit}' <<< "$_t_out")
+    _t_prl=$(awk 'tolower($1)=="permitrootlogin" {print; exit}' <<< "$_t_out")
     log_to_file "sshd -T rc=$_t_rc; dump ${#_t_out} bytes; ${_t_prl:-no permitrootlogin line in output}"
     if [[ "$_t_rc" -ne 0 ]]; then
       _sshd_t_err=$(sudo -n sshd -T 2>&1 >/dev/null || true)
@@ -254,7 +254,7 @@ harden_sshd_restore_include() {
 # remote sessions on a custom port.
 get_sshd_port() {  local port=""
   if command -v sshd &>/dev/null; then
-    port=$(sudo -n sshd -T 2>/dev/null | awk '$1=="port" {print $2; exit}')
+    port=$(sudo -n sshd -T 2>/dev/null | awk 'tolower($1)=="port" {print $2; exit}')
   fi
   if [[ ! "$port" =~ ^[0-9]+$ ]]; then
     port=$(sudo -n awk 'tolower($1)=="port" {print $2; exit}' /etc/ssh/sshd_config 2>/dev/null || true)

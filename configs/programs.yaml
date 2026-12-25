@@ -74,6 +74,8 @@ essential:
     - name: libreoffice-fresh
       description: "Full-featured office suite"
   minimal:
+    - name: firefox
+      description: "Web browser"
     - name: mpv
       description: "Media player"
   server:
@@ -122,6 +124,11 @@ essential:
 
 # AUR packages for different installation modes
 aur:
+  desktop:
+    - name: darkly-bin
+      description: "Darkly Qt widget style, window decoration, and Plasma desktop theme"
+    - name: kora-icon-theme
+      description: "Kora icon theme"
   default:
     - name: dropbox
       description: "Cloud storage and file synchronization"
@@ -152,6 +159,7 @@ desktop_environments:
       - kdeplasma-addons
       - kinfocenter
       - kio-admin
+      - konsole
       - kscreen
       - kwalletmanager
       - kvantum
@@ -160,12 +168,17 @@ desktop_environments:
       - plasma-nm
       - plasma-pa
       - plasma-systemmonitor
+      - plasma-vault
       - powerdevil
+      - pipewire-audio
+      - pipewire-alsa
+      - pipewire-pulse
       - print-manager
       - system-config-printer
       - python-pyqt6
       - qbittorrent
       - spectacle
+      - wireplumber
       - xdg-desktop-portal-kde
     remove:
       - htop

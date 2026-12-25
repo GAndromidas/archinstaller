@@ -37,6 +37,10 @@ cosmic_install_programs=(); cosmic_remove_programs=()
 
 pacman_remove() {
 	local pkg="${1:-}"
+	if ! pacman -Q "$pkg" &>/dev/null; then
+		ui_info "Pacman package already absent: $pkg"
+		return 0
+	fi
 	if [[ -t 1 ]]; then
 		printf '%b' "${THEME_WARN}Removing Pacman package:${RESET} %-30s" "$pkg"
 	else
@@ -341,8 +345,14 @@ install_pacman_packages() {
 }
 
 install_aur_packages() {
-	if ! command -v yay >/dev/null; then ui_warn "yay is not installed. Skipping AUR packages."; return; fi
-	if [[ ${#yay_programs[@]} -eq 0 ]]; then ui_info "No AUR packages to install."; return; fi
+	if [[ ${#yay_programs[@]} -eq 0 ]]; then ui_info "No AUR packages to install."; return 0; fi
+	if ! command -v yay >/dev/null; then
+		ui_warn "yay is not installed. Skipping AUR packages: ${yay_programs[*]}"
+		for pkg in "${yay_programs[@]}"; do
+			PROGRAMS_ERRORS+=("$pkg (AUR — yay missing)")
+		done
+		return 1
+	fi
 	ui_info "Installing ${#yay_programs[@]} AUR packages with yay..."
 
 	# Dry-run: preview the AUR packages without modifying the system
@@ -372,11 +382,25 @@ install_aur_packages() {
 }
 
 install_flatpak_packages() {
-	if ! command -v flatpak >/dev/null; then ui_warn "flatpak is not installed. Skipping Flatpak packages."; return; fi
+	if [[ ${#flatpak_programs[@]} -eq 0 ]]; then ui_info "No Flatpak applications to install."; return 0; fi
+	if ! command -v flatpak >/dev/null; then
+		ui_warn "flatpak is not installed. Skipping Flatpak packages: ${flatpak_programs[*]}"
+		for pkg in "${flatpak_programs[@]}"; do
+			PROGRAMS_ERRORS+=("$pkg (Flatpak — flatpak missing)")
+		done
+		return 1
+	fi
 	# Flathub remote is added once in system_preparation.sh — no need to check here
-	if [[ ${#flatpak_programs[@]} -eq 0 ]]; then ui_info "No Flatpak applications to install."; return; fi
 
-	flatpak_install_batch "${flatpak_programs[@]}"
+	if flatpak_install_batch "${flatpak_programs[@]}"; then
+		for pkg in "${flatpak_programs[@]}"; do
+			PROGRAMS_INSTALLED+=("$pkg (Flatpak)")
+		done
+		return 0
+	else
+		PROGRAMS_ERRORS+=("flatpak batch (see log for per-app results)")
+		return 1
+	fi
 }
 
 remove_pacman_packages() {
@@ -409,6 +433,7 @@ configure_fastfetch() {
 			log_success "fastfetch config copied to $dst_ff"
 		else
 			log_error "Failed to copy fastfetch config" "cp exit code: $?"
+			PROGRAMS_ERRORS+=("fastfetch config")
 		fi
 	else
 		log_warning "Source config.jsonc not found at $src_ff"
@@ -417,8 +442,8 @@ configure_fastfetch() {
 
 # ===== Main Execution =====
 main() {
-	load_package_lists_from_yaml
-	determine_package_lists
+	load_package_lists_from_yaml || return 1
+	determine_package_lists || return 1
 	# Detect the DE once and share it: each detection probes installed
 	# packages, so sharing halves that cost.
 	local _de
@@ -477,8 +502,10 @@ main() {
 	if [[ ${#PROGRAMS_ERRORS[@]} -gt 0 ]]; then
 		ui_warn "Programs Installation completed with ${#PROGRAMS_ERRORS[@]} failure(s): ${PROGRAMS_ERRORS[*]}"
 		ui_info "Everything else installed successfully (${#PROGRAMS_INSTALLED[@]} package(s)). Check $INSTALL_LOG for details on the failure(s) above, or install them manually afterward."
+		return 1
 	else
 		ui_success "Programs Installation complete — ${#PROGRAMS_INSTALLED[@]} package(s) installed, ${#PROGRAMS_REMOVED[@]} removed, 0 failures."
+		return 0
 	fi
 }
 

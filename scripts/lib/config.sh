@@ -76,6 +76,7 @@ _yaml_fallback_packages_with_desc() {
         fi
     done < <(_yaml_fallback_section_lines "$yaml_file" "$yaml_path"; echo "")
     [[ -n "$name" && "$name" != "null" ]] && { _fp+=("$name"); _fd+=("$desc"); }
+    return 0
 }
 
 # Usage: read_yaml_packages "file.yaml" ".path.to.packages" output_array
@@ -102,15 +103,21 @@ read_yaml_packages() {
         return 0
     fi
 
-    local yq_output
-    yq_output=$(yq -r "${yaml_path}[]" "$yaml_file" 2>/dev/null)
-
-    if [[ $? -eq 0 && -n "$yq_output" ]]; then
+    local yq_output=""
+    if yq_output=$(yq -r "${yaml_path}[]" "$yaml_file" 2>/dev/null) && [[ -n "$yq_output" ]]; then
         while IFS= read -r pkg; do
             [[ -z "$pkg" || "$pkg" == "null" ]] && continue
             packages_array+=("$pkg")
         done <<<"$yq_output"
+    else
+        # yq may fail on a missing path or malformed expression. Keep the
+        # fallback parser as a safety net instead of aborting under set -e.
+        local fallback_descs=()
+        _yaml_fallback_packages_with_desc "$yaml_file" "$yaml_path" "$3" fallback_descs
+        : "${fallback_descs[@]}"
+        [[ ${#packages_array[@]} -gt 0 ]] || log_debug "yq returned no results — used fallback parser for $yaml_path (${#packages_array[@]} pkgs)"
     fi
+    return 0
 }
 
 # Usage: read_yaml_packages_with_desc "file.yaml" ".path.to.packages" packages_array descriptions_array
@@ -137,17 +144,18 @@ read_yaml_packages_with_desc() {
         return 0
     fi
     
-    local yq_output
-    yq_output=$(yq -r "${yaml_path}[] | [.name, .description] | @tsv" "$yaml_file" 2>/dev/null)
-    
-    if [[ $? -eq 0 && -n "$yq_output" ]]; then
+    local yq_output=""
+    if yq_output=$(yq -r "${yaml_path}[] | [.name, .description] | @tsv" "$yaml_file" 2>/dev/null) && [[ -n "$yq_output" ]]; then
         while IFS=$'\t' read -r name description; do
             [[ -z "$name" || "$name" == "null" ]] && continue
             [[ "$description" == "null" ]] && description=""
             packages_array+=("$name")
             descriptions_array+=("$description")
         done <<<"$yq_output"
+    else
+        _yaml_fallback_packages_with_desc "$yaml_file" "$yaml_path" "$3" "$4"
     fi
+    return 0
 }
 
 # Usage: read_yaml_value "file.yaml" ".path.to.value"
@@ -183,7 +191,7 @@ yaml_key_exists() {
         return 1
     fi
     
-    yq eval "$yaml_path" "$yaml_file" &>/dev/null
+    yq eval -e "$yaml_path" "$yaml_file" &>/dev/null
 }
 
 # Usage: get_yaml_keys "file.yaml" ".path.to.object"

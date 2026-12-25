@@ -69,7 +69,9 @@ unset -f ping getent
 # Extracted (not sourced): fail2ban.sh executes main() on source.
 F2B_FUNCS=$(mktemp /tmp/f2b_funcs.XXXXXX) || exit 1
 trap 'rm -f "$F2B_FUNCS"' EXIT
-sed -n '/^_f2b_set_options() {/,/^}$/p' "$ROOT_DIR/scripts/modules/fail2ban.sh" > "$F2B_FUNCS"
+sed -n -e '/^_f2b_set_options() {/,/^}$/p' \
+  -e '/^detect_firewall_action() {/,/^}$/p' \
+  -e '/^status_fail2ban() {/,/^}$/p' "$ROOT_DIR/scripts/modules/fail2ban.sh" > "$F2B_FUNCS"
 [[ -s "$F2B_FUNCS" ]] || { echo "FAIL: f2b-extract"; FAIL=$((FAIL+1)); }
 # shellcheck disable=SC1090
 source "$F2B_FUNCS"
@@ -161,6 +163,115 @@ assert_rc "f2b-bad-pair" 1 _f2b_set_options "$F2B_FIXTURE" sshd "notakeyvalue"
 rm -f "$F2B_FIXTURE" "$F2B_FIXTURE.orig"
 trap - EXIT
 rm -f "$F2B_FUNCS"
+
+# --- common.sh mirrorlist and multilib write failures ---------------------
+COMMON_FX=$(mktemp -d "${TMPDIR:-/tmp}/archinstaller-perf.XXXXXX") || exit 1
+trap 'rm -rf "$COMMON_FX"' EXIT
+
+: > "$COMMON_FX/mirror_empty"
+rc=0
+( reflector() { return 1; }; generate_default_mirrorlist "$COMMON_FX/mirror_empty" ) >/dev/null 2>&1 || rc=$?
+assert_eq "mirrorlist-empty-generated" "$rc" "0"
+assert_eq "mirrorlist-basic-fallback" \
+  "$(grep -cF 'Server = https://geo.mirror.pkgbuild.com/$repo/os/$arch' "$COMMON_FX/mirror_empty" || true)" "1"
+
+printf 'Server = keep\n' > "$COMMON_FX/mirror_exists"
+rc=0
+( sudo() { return 1; }; generate_default_mirrorlist "$COMMON_FX/mirror_exists" ) >/dev/null 2>&1 || rc=$?
+assert_eq "mirrorlist-existing-not-rewritten" "$rc" "0"
+assert_eq "mirrorlist-existing-preserved" "$(cat "$COMMON_FX/mirror_exists")" "Server = keep"
+
+: > "$COMMON_FX/mirror_fail"
+rc=0
+( sudo() { return 1; }; reflector() { return 1; }; generate_default_mirrorlist "$COMMON_FX/mirror_fail" ) >/dev/null 2>&1 || rc=$?
+assert_eq "mirrorlist-write-failure-returns-error" "$rc" "1"
+
+printf '[options]\n' > "$COMMON_FX/pacman.conf"
+rc=0
+( enable_multilib_repo "$COMMON_FX/pacman.conf" ) >/dev/null 2>&1 || rc=$?
+assert_eq "multilib-append-success" "$rc" "0"
+assert_eq "multilib-section-added" "$(grep -c '^\[multilib\]$' "$COMMON_FX/pacman.conf" || true)" "1"
+
+printf '[options]\n' > "$COMMON_FX/pacman.conf"
+rc=0
+( sudo() { return 1; }; enable_multilib_repo "$COMMON_FX/pacman.conf" ) >/dev/null 2>&1 || rc=$?
+assert_eq "multilib-write-failure-returns-error" "$rc" "1"
+assert_eq "multilib-failed-write-unchanged" "$(cat "$COMMON_FX/pacman.conf")" "[options]"
+
+# --- fail2ban firewall detection and status failures ----------------------
+F2B_BIN="$COMMON_FX/bin"
+mkdir -p "$F2B_BIN"
+ln -s "$(command -v grep)" "$F2B_BIN/grep"
+ln -s "$(command -v sed)" "$F2B_BIN/sed"
+cat > "$F2B_BIN/firewall-cmd" <<'STUB'
+#!/bin/sh
+exit 0
+STUB
+cat > "$F2B_BIN/systemctl" <<'STUB'
+#!/bin/sh
+if [ "${1:-}" = "is-active" ] && [ "${2:-}" = "--quiet" ]; then
+  case "${3:-}" in
+    firewalld) [ "${F2B_FIREWALLD_ACTIVE:-0}" = "1" ]; exit $? ;;
+    fail2ban) [ "${F2B_F2B_ACTIVE:-0}" = "1" ]; exit $? ;;
+    *) exit 1 ;;
+  esac
+fi
+exit 1
+STUB
+cat > "$F2B_BIN/ufw" <<'STUB'
+#!/bin/sh
+if [ "${1:-}" = "status" ] && [ "${F2B_UFW_ACTIVE:-0}" = "1" ]; then
+  echo "Status: active"
+else
+  echo "Status: inactive"
+fi
+STUB
+cat > "$F2B_BIN/fail2ban-client" <<'STUB'
+#!/bin/sh
+if [ "${1:-}" = "status" ]; then
+  if [ "${F2B_JAIL_HAS_SSHD:-0}" = "1" ]; then
+    echo "Jail list: sshd, recidive"
+  else
+    echo "Jail list: recidive"
+  fi
+fi
+STUB
+chmod +x "$F2B_BIN/firewall-cmd" "$F2B_BIN/systemctl" "$F2B_BIN/ufw" "$F2B_BIN/fail2ban-client"
+
+OLD_PATH=$PATH
+OLD_INSTALL_LOG="${INSTALL_LOG:-}"
+PERF_LOG="$COMMON_FX/install.log"
+: > "$PERF_LOG"
+PATH="$F2B_BIN"
+export PATH INSTALL_LOG="$PERF_LOG"
+export F2B_FIREWALLD_ACTIVE F2B_UFW_ACTIVE F2B_F2B_ACTIVE F2B_JAIL_HAS_SSHD
+
+F2B_FIREWALLD_ACTIVE=1 F2B_UFW_ACTIVE=1
+assert_eq "firewall-active-firewalld-wins" "$(detect_firewall_action)" "firewalld"
+F2B_FIREWALLD_ACTIVE=0 F2B_UFW_ACTIVE=1
+assert_eq "firewall-active-ufw" "$(detect_firewall_action)" "ufw"
+F2B_FIREWALLD_ACTIVE=0 F2B_UFW_ACTIVE=0
+assert_eq "firewall-none-not-mislabeled-systemd" "$(detect_firewall_action)" "none"
+
+sleep() { :; }
+F2B_F2B_ACTIVE=0 F2B_JAIL_HAS_SSHD=0
+rc=0; status_fail2ban >/dev/null 2>&1 || rc=$?
+assert_eq "fail2ban-status-inactive-service-fails" "$rc" "1"
+F2B_F2B_ACTIVE=1 F2B_JAIL_HAS_SSHD=0
+rc=0; status_fail2ban >/dev/null 2>&1 || rc=$?
+assert_eq "fail2ban-status-missing-sshd-jail-fails" "$rc" "1"
+F2B_F2B_ACTIVE=1 F2B_JAIL_HAS_SSHD=1
+rc=0; status_fail2ban >/dev/null 2>&1 || rc=$?
+assert_eq "fail2ban-status-sshd-jail-active" "$rc" "0"
+unset -f sleep
+unset F2B_FIREWALLD_ACTIVE F2B_UFW_ACTIVE F2B_F2B_ACTIVE F2B_JAIL_HAS_SSHD
+PATH=$OLD_PATH
+export PATH
+INSTALL_LOG="$OLD_INSTALL_LOG"
+export INSTALL_LOG
+
+trap - EXIT
+rm -rf "$COMMON_FX"
 
 echo "unit-perf: $PASS passed, $FAIL failed"
 exit "$([ "$FAIL" -eq 0 ] && echo 0 || echo 1)"

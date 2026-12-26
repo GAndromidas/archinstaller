@@ -89,8 +89,8 @@ offers Btrfs or ext4, and does not offer disk encryption. It erases every
 partition on one explicitly selected whole disk, creates a 1 GiB EFI partition
 and a root partition. The Gum disk menu excludes mounted disks and the ISO boot
 disk; the installer never chooses a disk automatically. After reviewing the
-plan, confirm the erase action and type the selected device path as a final
-safeguard. Back up anything important and verify the device path carefully.
+plan, choose the erase action and then type `yes` as a final safeguard. Back up
+anything important and verify the target disk carefully.
 No swap partition is created. Network-dependent firewall and
 Flatpak setup runs through a retrying first-boot service. AUR packages are
 community-maintained. The required Darkly and Kora theme packages are also
@@ -116,9 +116,9 @@ The full installer stages the project in the ISO's RAM-backed `/run` before
 partitioning and leaves its source files under `/opt/archinstaller` in the new
 system. The target disk must still be unmounted and cannot be the ISO boot
 disk. It does not copy system data, Wi-Fi credentials, or existing accounts.
-Review the installer's final summary and exact disk confirmation before
-continuing. The installer repeats the path prompt if the typed value does not
-match exactly; cancelling before a match leaves the disk untouched.
+Review the installer's final summary and erase confirmation before continuing.
+The installer shows the exact target disk and requires typing `yes`; `no` or an
+empty answer cancels, and other input re-prompts.
 
 After the target is unmounted, the installer asks whether to reboot into the
 new system. Before rebooting, remove the Arch ISO/USB or select the installed

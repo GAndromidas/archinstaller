@@ -44,7 +44,7 @@ This script must be run as root from the official Arch ISO in UEFI mode.
 Interactive installation uses Gum menus; the disk is never selected
 automatically. Standard and Minimal always install the requested Darkly/Kora
 desktop theme from AUR; --no-aur only skips optional AUR applications. The final
-wipe requires confirming the exact target device path.
+wipe shows the target disk and requires typing yes to confirm.
 EOF
 }
 
@@ -670,13 +670,20 @@ selection="$(ui_choose "The selected disk and all its data will be erased" \
 [[ "$selection" == "Erase $TARGET_DISK and install Arch Linux" ]] ||
   die "Installation cancelled. The target disk was not changed."
 while true; do
-  confirmation="$(ui_input "Type $TARGET_DISK exactly to confirm erasing it: ")"
-  [[ "$confirmation" == "$TARGET_DISK" ]] && break
-  if [[ -z "$confirmation" ]]; then
-    gum style --foreground 196 "No disk path entered. Type $TARGET_DISK exactly, or press Esc/Ctrl+C to cancel."
-  else
-    gum style --foreground 196 "Disk confirmation did not match. Type $TARGET_DISK exactly, or press Esc/Ctrl+C to cancel."
-  fi
+  confirmation="$(ui_input "Erase all data on $TARGET_DISK? Type yes and press Enter to confirm, or no to cancel: ")"
+  confirmation="${confirmation#"${confirmation%%[![:space:]]*}"}"
+  confirmation="${confirmation%"${confirmation##*[![:space:]]}"}"
+  case "${confirmation,,}" in
+    yes)
+      break
+      ;;
+    ""|n|no)
+      die "Installation cancelled. The target disk was not changed."
+      ;;
+    *)
+      gum style --foreground 196 "Please type yes exactly to confirm erasing $TARGET_DISK, or no to cancel."
+      ;;
+  esac
 done
 
 if [[ "$(lsblk -dnro ROTA "$TARGET_DISK" 2>/dev/null || true)" == 0 ]]; then

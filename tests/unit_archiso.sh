@@ -188,14 +188,14 @@ assert_true "interactive installer renders arrow-key choices with Gum" \
 assert_true "disk selection is presented in the Gum menu" \
   grep -Fq 'Select the disk to erase (mounted disks and the ISO are excluded)' \
     "$ROOT_DIR/archiso-install.sh"
-assert_true "disk confirmation shows the exact required path in the prompt" \
-  grep -Fq 'Type $TARGET_DISK exactly to confirm erasing it: ' \
+assert_true "disk confirmation shows the target and requires typing yes" \
+  grep -Fq 'Erase all data on $TARGET_DISK? Type yes and press Enter to confirm, or no to cancel: ' \
     "$ROOT_DIR/archiso-install.sh"
-assert_false "disk confirmation does not show the target path as a prefilled placeholder" \
-  grep -Fq 'For safety, type the selected disk path: " "$TARGET_DISK"' \
+assert_false "disk confirmation no longer requires typing the device path" \
+  grep -Fq 'Type $TARGET_DISK exactly to confirm erasing it' \
     "$ROOT_DIR/archiso-install.sh"
-assert_true "disk confirmation re-prompts until the exact path matches" \
-  grep -Fq 'Disk confirmation did not match. Type $TARGET_DISK exactly, or press Esc/Ctrl+C to cancel.' \
+assert_true "disk confirmation re-prompts for input other than yes or no" \
+  grep -Fq 'Please type yes exactly to confirm erasing $TARGET_DISK, or no to cancel.' \
     "$ROOT_DIR/archiso-install.sh"
 assert_true "installer offers a final reboot prompt after unmounting" \
   grep -Fq 'Reboot into the installed system now? [Y/n] ' "$ROOT_DIR/archiso-install.sh"

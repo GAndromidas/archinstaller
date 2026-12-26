@@ -953,6 +953,29 @@ case "${unmount_answer,,}" in
   *)
     umount -R "$TARGET_ROOT"
     sync
-    printf 'Installation is ready. Reboot into the new system when you choose to.\n'
+    printf '\nInstallation is ready. Remove the Arch ISO/USB, or choose the installed disk in your firmware boot menu (in a VM, detach the ISO or boot from the installed disk). Otherwise the live installer will start again.\n' >/dev/tty
+    while true; do
+      printf 'Reboot into the installed system now? [Y/n] ' >/dev/tty
+      if ! IFS= read -r reboot_answer </dev/tty; then
+        info "No reboot confirmation received; staying in the live environment."
+        break
+      fi
+      case "${reboot_answer,,}" in
+        ""|y|yes)
+          info "Rebooting into the installed system."
+          if ! systemctl reboot; then
+            printf 'Automatic reboot failed. Run "reboot" after removing the Arch boot media.\n' >&2
+          fi
+          break
+          ;;
+        n|no)
+          info "Not rebooting. Run 'reboot' after removing the Arch boot media when ready."
+          break
+          ;;
+        *)
+          printf 'Please answer Y or n.\n' >/dev/tty
+          ;;
+      esac
+    done
     ;;
 esac

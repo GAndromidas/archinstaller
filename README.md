@@ -120,6 +120,12 @@ Review the installer's final summary and exact disk confirmation before
 continuing. The installer repeats the path prompt if the typed value does not
 match exactly; cancelling before a match leaves the disk untouched.
 
+After the target is unmounted, the installer asks whether to reboot into the
+new system. Before rebooting, remove the Arch ISO/USB or select the installed
+disk in your firmware boot menu; in a VM, detach the ISO or switch the boot
+order to the installed disk. Otherwise the firmware boots the live installer
+again instead of the new system.
+
 ---
 
 ## Features

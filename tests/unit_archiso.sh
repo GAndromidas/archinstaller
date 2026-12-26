@@ -197,6 +197,13 @@ assert_false "disk confirmation does not show the target path as a prefilled pla
 assert_true "disk confirmation re-prompts until the exact path matches" \
   grep -Fq 'Disk confirmation did not match. Type $TARGET_DISK exactly, or press Esc/Ctrl+C to cancel.' \
     "$ROOT_DIR/archiso-install.sh"
+assert_true "installer offers a final reboot prompt after unmounting" \
+  grep -Fq 'Reboot into the installed system now? [Y/n] ' "$ROOT_DIR/archiso-install.sh"
+assert_true "reboot prompt runs systemctl reboot only after confirmation" \
+  grep -Fq 'if ! systemctl reboot; then' "$ROOT_DIR/archiso-install.sh"
+assert_true "reboot guidance explains removing or detaching the live boot media" \
+  grep -Fq 'Remove the Arch ISO/USB, or choose the installed disk in your firmware boot menu' \
+    "$ROOT_DIR/archiso-install.sh"
 assert_true "full desktop enables Plasma Login Manager" \
   grep -Fq 'enable plasmalogin.service' "$ROOT_DIR/archiso-install.sh"
 assert_true "desktop profiles enable Plasma Login Manager auto-login" \
